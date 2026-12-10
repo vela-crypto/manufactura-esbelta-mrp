@@ -32,6 +32,7 @@ class MaterialRequestCreate(BaseModel):
     sku_context: str
     qty_lots: int = 1
     target_type: str = "ALMACEN"  # "ALMACEN" o "ESTACION"
+    target_station_level: int | None = None
 
 class RestockRequest(BaseModel):
     sku: str
@@ -374,14 +375,17 @@ async def api_create_material_request(req: MaterialRequestCreate):
 
     target_station_level = None
     if target_type == "ESTACION":
-        if req.station_level not in (2, 1, 0):
+        if req.target_station_level == 4 and req.station_level == 2:
+            target_station_level = 4
+        elif req.station_level in (2, 1, 0):
+            target_station_level = req.station_level + 1
+        else:
             raise HTTPException(status_code=400, detail="La Estación 1 solo puede solicitar material al Almacén.")
-        target_station_level = req.station_level + 1
         summary = f"{req.qty_lots}x {req.sku_context}"
     else:
         kit = get_bom_kit(req.sku_context, req.qty_lots)
-        # Filtrar solo componentes comprados/inyectados (no SUB-)
-        comp_kit = [k for k in kit if not k["sku"].startswith("SUB-")]
+        # Filtrar solo componentes de almacén (no SUB- ni COM-04 en Estación 2, ya que COM-04 lo hace el Externo)
+        comp_kit = [k for k in kit if not k["sku"].startswith("SUB-") and not (req.station_level == 2 and k["sku"] == "COM-04")]
         if comp_kit:
             summary = ", ".join(f"{k['qty_total']}x {k['sku']}" for k in comp_kit)
         else:

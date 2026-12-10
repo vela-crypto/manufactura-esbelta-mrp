@@ -242,6 +242,9 @@
       if (prevLvl) {
         html += `<option value="ESTACION">${STATION_LABEL[prevLvl]} (estación anterior)</option>`;
       }
+      if (lvl === '2') {
+        html += `<option value="ESTACION_4">Externo (Llantas armadas: COM-04)</option>`;
+      }
       targetSel.innerHTML = html;
       updateReqSkuOptions();
     }
@@ -252,7 +255,11 @@
       const sel = document.getElementById('req-sku');
       const btn = document.getElementById('req-submit-btn');
       let skuLevel = lvl;
-      if (target === 'ESTACION' && PREV_STATION_LEVEL[lvl]) {
+      if (target === 'ESTACION_4') {
+        skuLevel = '4';
+        btn.textContent = 'Pedir Llantas al Externo (COM-04)';
+        btn.className = 'w-full py-2.5 rounded-lg bg-purple-500 hover:bg-purple-400 text-slate-950 font-bold text-sm';
+      } else if (target === 'ESTACION' && PREV_STATION_LEVEL[lvl]) {
         skuLevel = PREV_STATION_LEVEL[lvl];
         btn.textContent = `Pedir a ${STATION_LABEL[skuLevel]}`;
         btn.className = 'w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm';
@@ -515,13 +522,15 @@
 
     async function sendMaterialRequest() {
       const station_level = +document.getElementById('station-select').value;
-      const target_type = document.getElementById('req-target').value;
+      const rawTarget = document.getElementById('req-target').value;
+      const target_type = rawTarget === 'ESTACION_4' ? 'ESTACION' : rawTarget;
+      const target_station_level = rawTarget === 'ESTACION_4' ? 4 : null;
       const sku_context = document.getElementById('req-sku').value;
       const qty_lots = +document.getElementById('req-qty').value;
       const res = await fetch('/api/material-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ station_level, sku_context, qty_lots, target_type })
+        body: JSON.stringify({ station_level, sku_context, qty_lots, target_type, target_station_level })
       });
       const data = await res.json();
       if (!res.ok) {
