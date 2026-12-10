@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Célula Manufactura Esbelta — MRP / DBR / Kanban</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <header class="bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <h1 class="text-lg font-bold text-amber-400">Célula Manufactura Esbelta</h1>
+      <p class="text-xs text-slate-400">Modo activo: <span id="active-mode-badge" class="text-emerald-400 font-semibold">PUSH_MRP</span> · Tiempo Real</p>
+    </div>
+    <nav class="flex flex-wrap gap-2">
+      <button onclick="showTab('planner')" id="tab-planner" class="px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-semibold text-sm">1. Planificador MRP</button>
+      <button onclick="showTab('station')" id="tab-station" class="px-3 py-1.5 rounded bg-slate-800 text-slate-200 text-sm">2. Estación (3 Buzones)</button>
+      <button onclick="showTab('warehouse')" id="tab-warehouse" class="px-3 py-1.5 rounded bg-slate-800 text-slate-200 text-sm">3. Almacenero</button>
+      <button onclick="showTab('andon')" id="tab-andon" class="px-3 py-1.5 rounded bg-slate-800 text-slate-200 text-sm">4. Tablero Andon</button>
+    </nav>
+  </header>
+
+  <main class="max-w-6xl mx-auto p-4">
+    <!-- 1. PLANIFICADOR MPS / MRP -->
+    <section id="view-planner" class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-base font-bold">Plan Maestro de Producción (MPS) — Turno 20 min</h2>
+          <div class="flex gap-2">
+            <button onclick="setMode('PUSH_MRP')" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-semibold">Modo PUSH (MRP)</button>
+            <button onclick="setMode('DBR')" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-semibold">Modo DBR</button>
+            <button onclick="setMode('PULL_KANBAN')" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-semibold">Modo PULL (Kanban)</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <label class="text-xs text-slate-400">PT-01 Mezclador</label>
+            <input id="mps-pt01" type="number" value="2" min="0" class="w-full mt-1 px-3 py-2 rounded bg-slate-800 border border-slate-700 text-white" />
+          </div>
+          <div>
+            <label class="text-xs text-slate-400">PT-02 Aplanadora</label>
+            <input id="mps-pt02" type="number" value="1" min="0" class="w-full mt-1 px-3 py-2 rounded bg-slate-800 border border-slate-700 text-white" />
+          </div>
+          <div>
+            <label class="text-xs text-slate-400">PT-03 Excavadora</label>
+            <input id="mps-pt03" type="number" value="2" min="0" class="w-full mt-1 px-3 py-2 rounded bg-slate-800 border border-slate-700 text-white" />
+          </div>
+          <div>
+            <label class="text-xs text-slate-400">PT-04 Volquete</label>
+            <input id="mps-pt04" type="number" value="1" min="0" class="w-full mt-1 px-3 py-2 rounded bg-slate-800 border border-slate-700 text-white" />
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-3">
+          <button onclick="runMRP()" class="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold">
+            Ejecutar Explosión MRP y Generar Correlativos (OT)
+          </button>
+          <button onclick="reloadFromExcel()" class="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold">
+            Recargar Inventarios desde Excel
+          </button>
+          <button onclick="resetSystem()" class="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold">
+            Reiniciar Turno (Limpiar Todo)
+          </button>
+        </div>
+        <div id="excel-feedback" class="text-xs text-sky-300"></div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <h3 class="text-base font-bold mb-3">Correlativos de Órdenes de Trabajo (OT)</h3>
+        <div id="planner-orders" class="space-y-2 text-sm"></div>
+      </div>
+    </section>
+
+    <!-- 2. ESTACIÓN DE TRABAJO (3 BUZONES) -->
+    <section id="view-station" class="hidden space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <label class="text-xs text-slate-400 block">Selecciona tu Estación</label>
+          <select id="station-select" onchange="updateReqTargetOptions(); loadStationView()" class="mt-1 px-3 py-2 rounded bg-slate-800 border border-slate-700 text-white font-semibold">
+            <option value="3">Estación 1: Chasis (Nivel 3)</option>
+            <option value="2">Estación 2: Rodante (Nivel 2)</option>
+            <option value="1">Estación 3: Cabina / Equipado (Nivel 1)</option>
+            <option value="0">Estación 4: Ensamble Final (Nivel 0)</option>
+          </select>
+        </div>
+        <div class="flex gap-2">
+          <button onclick="setAndon('VERDE', 'Operación normal')" class="px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-500 font-bold text-xs">ANDON VERDE</button>
+          <button onclick="setAndon('AMARILLO', 'Falta material / Duda')" class="px-3 py-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs">ALERTA</button>
+          <button onclick="setAndon('ROJO', 'Parada de línea')" class="px-3 py-2 rounded bg-rose-600 hover:bg-rose-500 font-bold text-xs">PARADA</button>
+        </div>
+      </div>
+
+      <!-- ALERTA INTER-ESTACIÓN (solo aparece en Estaciones 1, 2 y 3 cuando X+1 pide material) -->
+      <div id="station-incoming-alerts" class="hidden space-y-2"></div>
+
+      <!-- INVENTARIO FINAL / DE SALIDA DE LA ESTACIÓN (TARJETAS KANBAN INTERACTIVAS) -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-amber-400 uppercase">Inventario Final de esta Estación (Salida Kanban)</h3>
+            <p class="text-xs text-slate-400">Actualiza tu stock al terminar unidades, al retirar material o marca "Agotado (0)" para activar reposición Kanban.</p>
+          </div>
+        </div>
+        <div id="station-output-inventory" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- Buzón 1: Por Hacer -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h3 class="text-sm font-bold text-amber-400 uppercase">Buzón 1: Órdenes Asignadas (OT)</h3>
+          <div id="buzon-1" class="space-y-3"></div>
+        </div>
+        <!-- Buzón 2: En Proceso / Terminadas -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h3 class="text-sm font-bold text-emerald-400 uppercase">Buzón 2: En Proceso / Terminadas</h3>
+          <div id="buzon-2" class="space-y-3"></div>
+        </div>
+        <!-- Buzón 3: Solicitud de Materiales (Almacén o Estación Anterior) -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h3 class="text-sm font-bold text-sky-400 uppercase">Buzón 3: Solicitar Materiales</h3>
+          <p class="text-xs text-slate-400">Pide piezas al Almacén o solicita productos a la estación anterior:</p>
+          <div>
+            <label class="text-xs text-slate-400 block mb-1">¿A quién solicitas?</label>
+            <select id="req-target" onchange="updateReqSkuOptions()" class="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm text-white font-semibold"></select>
+          </div>
+          <div>
+            <label class="text-xs text-slate-400 block mb-1">Producto / Subproducto</label>
+            <select id="req-sku" class="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm text-white"></select>
+          </div>
+          <div>
+            <label class="text-xs text-slate-400 block mb-1">Cantidad</label>
+            <input id="req-qty" type="number" value="1" min="1" class="w-full px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm text-white" placeholder="Cantidad" />
+          </div>
+          <button id="req-submit-btn" onclick="sendMaterialRequest()" class="w-full py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm">
+            Enviar Solicitud
+          </button>
+          <div id="req-feedback" class="text-xs text-emerald-400"></div>
+          <div class="border-t border-slate-800 pt-2">
+            <div class="text-[11px] font-bold text-slate-400 uppercase mb-1.5">Mis solicitudes recientes</div>
+            <div id="station-outgoing-reqs" class="space-y-1.5 text-xs max-h-40 overflow-y-auto"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. ALMACENERO -->
+    <section id="view-warehouse" class="hidden space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h2 class="text-base font-bold text-sky-400">Solicitudes de Abastecimiento (Desde Estaciones)</h2>
+          <div id="warehouse-requests" class="space-y-2 text-sm"></div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-base font-bold text-amber-400">Control de Inventarios (Almacén)</h2>
+            <button onclick="reloadFromExcel()" class="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs">
+              Recargar desde Excel
+            </button>
+          </div>
+          <div id="warehouse-inventory" class="space-y-2 text-xs max-h-[500px] overflow-y-auto"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. TABLERO ANDON -->
+    <section id="view-andon" class="hidden space-y-6">
+      <div>
+        <h2 class="text-sm font-bold text-slate-400 uppercase mb-2">Estado en Vivo de Estaciones</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" id="andon-grid"></div>
+      </div>
+      <div>
+        <h2 class="text-sm font-bold text-amber-400 uppercase mb-2">Tarjetas Kanban — Inventario de Salida por Estación</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" id="andon-station-inventory"></div>
+      </div>
+      <div>
+        <h2 class="text-sm font-bold text-slate-400 uppercase mb-2">Tarjetas de Estado de Pedidos (PT-01 .. PT-04)</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" id="andon-orders"></div>
+      </div>
+      <div>
+        <h2 class="text-sm font-bold text-slate-400 uppercase mb-2">Tarjetas de Inventario (Almacén)</h2>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3" id="andon-inventory"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const STATION_SKUS = {
+      '3': [
+        { value: 'SUB-01', label: 'SUB-01 (Chasis Camión)' },
+        { value: 'SUB-02', label: 'SUB-02 (Chasis Tractor)' }
+      ],
+      '2': [
+        { value: 'SUB-11', label: 'SUB-11 (Rodante Camión)' },
+        { value: 'SUB-21', label: 'SUB-21 (Rodante Tractor)' }
+      ],
+      '1': [
+        { value: 'SUB-12', label: 'SUB-12 (Cabina Camión)' },
+        { value: 'SUB-22', label: 'SUB-22 (Cabina Tractor)' }
+      ],
+      '0': [
+        { value: 'PT-01', label: 'PT-01 (Mezclador)' },
+        { value: 'PT-02', label: 'PT-02 (Aplanadora)' },
+        { value: 'PT-03', label: 'PT-03 (Excavadora)' },
+        { value: 'PT-04', label: 'PT-04 (Volquete)' }
+      ]
+    };
+
+    const STATION_LABEL = {
+      '3': 'Estación 1 (Chasis)',
+      '2': 'Estación 2 (Rodante)',
+      '1': 'Estación 3 (Cabina)',
+      '0': 'Estación 4 (Final)'
+    };
+
+    const PREV_STATION_LEVEL = { '2': '3', '1': '2', '0': '1' };
+
+    function updateReqTargetOptions() {
+      const lvl = document.getElementById('station-select').value;
+      const targetSel = document.getElementById('req-target');
+      const prevLvl = PREV_STATION_LEVEL[lvl];
+      let html = `<option value="ALMACEN">Almacén (piezas / componentes)</option>`;
+      if (prevLvl) {
+        html += `<option value="ESTACION">${STATION_LABEL[prevLvl]} (estación anterior)</option>`;
+      }
+      targetSel.innerHTML = html;
+      updateReqSkuOptions();
+    }
+
+    function updateReqSkuOptions() {
+      const lvl = document.getElementById('station-select').value;
+      const target = document.getElementById('req-target').value;
+      const sel = document.getElementById('req-sku');
+      const btn = document.getElementById('req-submit-btn');
+      let skuLevel = lvl;
+      if (target === 'ESTACION' && PREV_STATION_LEVEL[lvl]) {
+        skuLevel = PREV_STATION_LEVEL[lvl];
+        btn.textContent = `Pedir a ${STATION_LABEL[skuLevel]}`;
+        btn.className = 'w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm';
+      } else {
+        btn.textContent = 'Enviar Solicitud al Almacén';
+        btn.className = 'w-full py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm';
+      }
+      const opts = STATION_SKUS[skuLevel] || [];
+      sel.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+    }
+
+    async function reloadFromExcel() {
+      const res = await fetch('/api/config/reload-excel', { method: 'POST' });
+      const data = await res.json();
+      const fb = document.getElementById('excel-feedback');
+      if (!res.ok) {
+        alert(data.detail || 'No se pudo leer el Excel');
+        if (fb) fb.textContent = data.detail || 'Error leyendo Excel';
+        return;
+      }
+      const msg = `Excel recargado (${data.sheet}): ${data.updated_warehouse} ítems de almacén y ${data.updated_stations} ítems de estaciones.`;
+      if (fb) fb.textContent = msg;
+      alert(msg);
+      refreshAll();
+    }
+
+    function connectWS() {
+      const ws = new WebSocket(`ws://${location.host}/ws`);
+      ws.onmessage = () => refreshAll();
+      ws.onclose = () => setTimeout(connectWS, 2000);
+      ws.onerror = () => ws.close();
+    }
+    connectWS();
+    setInterval(refreshAll, 2000);
+
+    function showTab(tab) {
+      ['planner', 'station', 'warehouse', 'andon'].forEach(t => {
+        document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
+        document.getElementById(`tab-${t}`).className = t === tab
+          ? 'px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-semibold text-sm'
+          : 'px-3 py-1.5 rounded bg-slate-800 text-slate-200 text-sm';
+      });
+      refreshAll();
+    }
+
+    async function setMode(mode) {
+      const res = await fetch(`/api/mode/${mode}`, { method: 'POST' });
+      const data = await res.json();
+      document.getElementById('active-mode-badge').textContent = data.mode;
+    }
+
+    async function resetSystem() {
+      if (!confirm('¿Seguro que quieres borrar todas las órdenes, solicitudes y reiniciar el inventario para el examen?')) return;
+      await fetch('/api/reset', { method: 'POST' });
+      document.getElementById('req-feedback').textContent = '';
+      refreshAll();
+    }
+
+    async function runMRP() {
+      const payload = {
+        PT_01: +document.getElementById('mps-pt01').value,
+        PT_02: +document.getElementById('mps-pt02').value,
+        PT_03: +document.getElementById('mps-pt03').value,
+        PT_04: +document.getElementById('mps-pt04').value,
+      };
+      await fetch('/api/mrp/explode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      refreshAll();
+    }
+
+    function badge(status) {
+      if (status === 'COMPLETADA' || status === 'DESPACHADA') return 'bg-emerald-600/30 text-emerald-300 border-emerald-500/40';
+      if (status === 'EN_PROCESO') return 'bg-amber-500/30 text-amber-300 border-amber-500/40';
+      return 'bg-slate-800 text-slate-300 border-slate-700';
+    }
+
+    async function loadPlannerOrders() {
+      const res = await fetch('/api/orders');
+      const orders = await res.json();
+      const el = document.getElementById('planner-orders');
+      if (!orders.length) {
+        el.innerHTML = '<p class="text-slate-400">Sin órdenes aún. Ejecuta la explosión MRP arriba.</p>';
+        return;
+      }
+      el.innerHTML = orders.map(o => `
+        <div class="flex items-center justify-between p-3 rounded-lg bg-slate-800/60 border border-slate-800">
+          <div>
+            <span class="text-xs text-amber-400 font-bold">${o.ot_code || 'OT'} · Nivel ${o.station_level}</span>
+            <div class="font-semibold">${o.sku} — ${o.descripcion}</div>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="font-bold text-lg">${o.qty_planned} un.</span>
+            <span class="px-2.5 py-1 rounded border text-xs font-semibold ${badge(o.status)}">${o.status}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderOrderCard(o) {
+      return `
+        <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2">
+          <div class="flex justify-between items-start">
+            <div>
+              <span class="text-xs text-amber-400 font-bold">${o.ot_code || 'OT'} · P${o.priority}</span>
+              <h4 class="text-sm font-bold">${o.sku} — ${o.descripcion}</h4>
+              <p class="text-xs text-slate-300">Meta: <strong>${o.qty_planned} un.</strong></p>
+            </div>
+            <span class="px-2 py-0.5 rounded border text-[11px] font-semibold ${badge(o.status)}">${o.status}</span>
+          </div>
+          <ul class="space-y-0.5 text-xs text-slate-300 border-t border-slate-800 pt-2">
+            ${o.kit.map(k => {
+              const ok = (k.stock_available ?? 0) >= k.qty_total;
+              return `<li class="flex justify-between gap-2">
+                <span class="truncate"><strong class="text-amber-300">${k.sku}</strong> ${k.descripcion}</span>
+                <span class="whitespace-nowrap">${k.qty_total} <span class="${ok ? 'text-emerald-400' : 'text-rose-400 font-bold'} text-[11px]">(stk: ${k.stock_available ?? 0})</span></span>
+              </li>`;
+            }).join('')}
+          </ul>
+          <div class="flex gap-2 pt-1">
+            ${o.status === 'PENDIENTE' ? `<button onclick="startOrder(${o.id})" class="flex-1 py-2 rounded ${o.has_stock_to_start ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-slate-700 text-slate-300'} font-bold text-xs">${o.has_stock_to_start ? 'Iniciar (Stock OK)' : 'Sin Stock para Iniciar'}</button>` : ''}
+            ${o.status === 'EN_PROCESO' ? `<button onclick="finishOrder(${o.id})" class="flex-1 py-2 rounded bg-emerald-500 text-slate-950 font-bold text-xs">Terminar Orden</button>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    function kanbanCardStyle(status) {
+      if (status === 'AGOTADO') return {
+        card: 'border-rose-500 bg-rose-950/50',
+        badge: 'bg-rose-600 text-white',
+        text: 'AGOTADO · Trabajando para reponer'
+      };
+      if (status === 'REPONER') return {
+        card: 'border-amber-500 bg-amber-950/40',
+        badge: 'bg-amber-500 text-slate-950',
+        text: 'REPONER · Bajo nivel objetivo'
+      };
+      return {
+        card: 'border-emerald-500/60 bg-slate-950',
+        badge: 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/40',
+        text: 'OK · Inventario establecido'
+      };
+    }
+
+    async function adjustStationInv(sku, delta) {
+      await fetch('/api/station-inventory/adjust', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku, delta })
+      });
+      refreshAll();
+    }
+
+    async function setStationInv(sku, set_value) {
+      await fetch('/api/station-inventory/adjust', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku, set_value })
+      });
+      refreshAll();
+    }
+
+    async function loadStationView() {
+      const lvl = document.getElementById('station-select').value;
+      const [orders, stInv, incomingReqs, outgoingReqs] = await Promise.all([
+        fetch(`/api/orders?station_level=${lvl}`).then(r => r.json()),
+        fetch(`/api/station-inventory?station_level=${lvl}`).then(r => r.json()),
+        fetch(`/api/material-requests?target_type=ESTACION&target_station_level=${lvl}`).then(r => r.json()),
+        fetch(`/api/material-requests?station_level=${lvl}`).then(r => r.json())
+      ]);
+
+      // 1. Alertas de pedidos desde la estación siguiente (X+1)
+      const pendingIncoming = incomingReqs.filter(r => r.status === 'PENDIENTE');
+      const alertBox = document.getElementById('station-incoming-alerts');
+      if (pendingIncoming.length) {
+        alertBox.classList.remove('hidden');
+        alertBox.innerHTML = pendingIncoming.map(r => `
+          <div class="rounded-xl border-2 border-rose-500 bg-rose-950/80 p-3 flex flex-wrap items-center justify-between gap-3 animate-pulse">
+            <div>
+              <div class="text-xs font-extrabold text-rose-300 uppercase">Alerta de Abastecimiento Inter-Estación</div>
+              <div class="text-sm font-bold text-white">
+                ${STATION_LABEL[String(r.station_level)] || ('Nivel ' + r.station_level)} te está pidiendo <span class="text-amber-300">${r.items_summary}</span> — ¡Abastécele!
+              </div>
+            </div>
+            <button onclick="dispatchReq(${r.id})" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs">
+              Abastecer / Despachar
+            </button>
+          </div>
+        `).join('');
+      } else {
+        alertBox.classList.add('hidden');
+        alertBox.innerHTML = '';
+      }
+
+      // 2. Tarjetas de Inventario Final de la Estación
+      document.getElementById('station-output-inventory').innerHTML = stInv.map(item => {
+        const st = kanbanCardStyle(item.status);
+        return `
+          <div class="rounded-lg border-2 p-3 space-y-2 ${st.card}">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="text-xs font-bold text-amber-300">${item.sku}</div>
+                <div class="text-xs text-slate-300 leading-tight">${item.descripcion}</div>
+              </div>
+              <div class="text-right">
+                <div class="text-xl font-extrabold text-white">${item.stock_actual}</div>
+                <div class="text-[10px] text-slate-400">Meta: ${item.stock_objetivo}</div>
+              </div>
+            </div>
+            <div>
+              <span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold ${st.badge}">${st.text}</span>
+            </div>
+            <div class="flex gap-1.5 pt-1">
+              <button onclick="adjustStationInv('${item.sku}', 1)" class="flex-1 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs">+1 Listo</button>
+              <button onclick="adjustStationInv('${item.sku}', -1)" class="flex-1 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs">-1 Retiro</button>
+              <button onclick="setStationInv('${item.sku}', 0)" class="px-2 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs" title="Marcar sin inventario">0</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // 3. Buzones 1 y 2
+      const b1 = orders.filter(o => o.status === 'PENDIENTE');
+      const b2 = orders.filter(o => o.status !== 'PENDIENTE');
+      document.getElementById('buzon-1').innerHTML = b1.length ? b1.map(renderOrderCard).join('') : '<p class="text-xs text-slate-500">Sin órdenes pendientes.</p>';
+      document.getElementById('buzon-2').innerHTML = b2.length ? b2.map(renderOrderCard).join('') : '<p class="text-xs text-slate-500">Sin órdenes en proceso o terminadas.</p>';
+
+      // 4. Solicitudes salientes recientes de esta estación
+      document.getElementById('station-outgoing-reqs').innerHTML = outgoingReqs.slice(0, 6).map(r => {
+        const dest = (r.target_type === 'ESTACION')
+          ? (STATION_LABEL[String(r.target_station_level)] || 'Estación anterior')
+          : 'Almacén';
+        return `
+          <div class="p-2 rounded bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+            <div class="truncate">
+              <span class="text-sky-400 font-bold">→ ${dest}:</span> ${r.items_summary}
+            </div>
+            <span class="px-1.5 py-0.5 rounded border text-[10px] ${badge(r.status)}">${r.status}</span>
+          </div>
+        `;
+      }).join('') || '<p class="text-slate-500">Sin solicitudes enviadas.</p>';
+    }
+
+    async function startOrder(id) {
+      const res = await fetch(`/api/orders/${id}/start`, { method: 'POST' });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || 'Operación bloqueada');
+      }
+      refreshAll();
+    }
+    async function finishOrder(id) {
+      await fetch(`/api/orders/${id}/finish`, { method: 'POST' });
+      refreshAll();
+    }
+
+    async function sendMaterialRequest() {
+      const station_level = +document.getElementById('station-select').value;
+      const target_type = document.getElementById('req-target').value;
+      const sku_context = document.getElementById('req-sku').value;
+      const qty_lots = +document.getElementById('req-qty').value;
+      const res = await fetch('/api/material-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ station_level, sku_context, qty_lots, target_type })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.detail || 'Error enviando solicitud');
+        return;
+      }
+      const dest = target_type === 'ESTACION'
+        ? (STATION_LABEL[String(data.target_station_level)] || 'Estación anterior')
+        : 'Almacén';
+      document.getElementById('req-feedback').textContent = `Enviado a ${dest}: ${data.summary}`;
+      refreshAll();
+    }
+
+    async function loadWarehouse() {
+      const [reqs, inv] = await Promise.all([
+        fetch('/api/material-requests?target_type=ALMACEN').then(r => r.json()),
+        fetch('/api/inventory').then(r => r.json())
+      ]);
+      document.getElementById('warehouse-requests').innerHTML = reqs.length ? reqs.map(r => `
+        <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+          <div>
+            <div class="text-xs text-sky-400 font-bold">${STATION_LABEL[String(r.station_level)] || ('Nivel ' + r.station_level)} · ${r.sku_context}</div>
+            <div class="font-semibold">${r.items_summary}</div>
+          </div>
+          ${r.status === 'PENDIENTE'
+            ? `<button onclick="dispatchReq(${r.id})" class="px-3 py-1.5 rounded bg-emerald-500 text-slate-950 font-bold text-xs">Despachar</button>`
+            : `<span class="px-2 py-1 rounded border text-xs ${badge(r.status)}">${r.status}</span>`}
+        </div>
+      `).join('') : '<p class="text-slate-500">Sin solicitudes pendientes.</p>';
+
+      document.getElementById('warehouse-inventory').innerHTML = inv.map(i => `
+        <div class="p-2 rounded bg-slate-950 border border-slate-800 flex items-center justify-between">
+          <div>
+            <strong class="text-amber-300">${i.sku}</strong> · ${i.descripcion}
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="${i.stock_actual <= i.stock_minimo ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}">${i.stock_actual} un.</span>
+            <button onclick="restock('${i.sku}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">+20</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function dispatchReq(id) {
+      await fetch(`/api/material-requests/${id}/dispatch`, { method: 'POST' });
+      refreshAll();
+    }
+    async function restock(sku) {
+      await fetch('/api/inventory/restock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku, qty: 20 })
+      });
+      refreshAll();
+    }
+
+    async function setAndon(state, message) {
+      const station_level = +document.getElementById('station-select').value;
+      await fetch('/api/andon', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ station_level, state, message })
+      });
+      refreshAll();
+    }
+
+    async function loadAndon() {
+      const data = await fetch('/api/andon').then(r => r.json());
+      const colors = {
+        VERDE: 'border-emerald-500 bg-emerald-950/40 text-emerald-300',
+        AMARILLO: 'border-amber-500 bg-amber-950/40 text-amber-300',
+        ROJO: 'border-rose-500 bg-rose-950/40 text-rose-300'
+      };
+      document.getElementById('andon-grid').innerHTML = data.stations.map(r => `
+        <div class="rounded-xl border-2 p-4 ${colors[r.state] || colors.VERDE}">
+          <div class="text-xs uppercase font-bold opacity-80">Estado: ${r.state}</div>
+          <div class="text-base font-bold text-white mt-1">${r.station_name}</div>
+          <div class="text-xs mt-1">${r.message}</div>
+          <div class="mt-2 pt-2 border-t border-white/10 text-xs text-white space-y-1">
+            <div>${r.active_ot ? `Trabajando: <strong>${r.active_ot.ot_code}</strong> (${r.active_ot.sku})` : 'Sin orden en proceso'}</div>
+            ${r.kanban_alerts > 0 ? `<div class="text-amber-300 font-bold">Kanban: ${r.kanban_alerts} SKU(s) por reponer</div>` : ''}
+            ${r.pending_inter_requests > 0 ? `<div class="text-rose-300 font-bold">Pedido entrante pendiente (${r.pending_inter_requests})</div>` : ''}
+          </div>
+        </div>
+      `).join('');
+
+      document.getElementById('andon-station-inventory').innerHTML = (data.station_inventory || []).map(item => {
+        const st = kanbanCardStyle(item.status);
+        return `
+          <div class="rounded-xl border-2 p-3 ${st.card}">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold text-slate-400">${STATION_LABEL[String(item.station_level)] || ('Nivel ' + item.station_level)}</span>
+              <span class="text-lg font-extrabold text-white">${item.stock_actual}/${item.stock_objetivo}</span>
+            </div>
+            <div class="text-xs font-bold text-amber-300 mt-1">${item.sku}</div>
+            <div class="text-[11px] text-slate-300 truncate">${item.descripcion}</div>
+            <span class="inline-block mt-2 px-2 py-0.5 rounded text-[10px] font-bold ${st.badge}">${st.text}</span>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('andon-orders').innerHTML = data.order_progress.map(p => `
+        <div class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+          <div class="text-xs text-amber-400 font-bold">${p.ot_code || 'OT'} · ${p.sku}</div>
+          <div class="text-sm font-bold text-white">${p.descripcion}</div>
+          <div class="text-xs text-slate-300 mt-1">Avance: <strong>${p.qty_done} / ${p.qty_planned}</strong></div>
+          <span class="inline-block mt-2 px-2 py-0.5 rounded border text-xs ${badge(p.status)}">${p.status}</span>
+        </div>
+      `).join('');
+
+      document.getElementById('andon-inventory').innerHTML = data.inventory_alerts.map(i => `
+        <div class="rounded-xl border border-slate-800 bg-slate-900 p-3">
+          <div class="text-xs font-bold text-amber-300">${i.sku}</div>
+          <div class="text-xs text-slate-400 truncate">${i.descripcion}</div>
+          <div class="text-sm font-bold mt-1 ${i.stock_actual <= i.stock_minimo ? 'text-rose-400' : 'text-emerald-400'}">${i.stock_actual} un.</div>
+        </div>
+      `).join('');
+    }
+
+    async function syncModeBadge() {
+      const res = await fetch('/api/mode');
+      const data = await res.json();
+      document.getElementById('active-mode-badge').textContent = data.mode;
+    }
+
+    function refreshAll() {
+      syncModeBadge();
+      loadPlannerOrders();
+      loadStationView();
+      loadWarehouse();
+      loadAndon();
+    }
+    updateReqTargetOptions();
+    refreshAll();
+  </script>
+</body>
+</html>
