@@ -108,10 +108,18 @@ def api_get_orders(station_level: int | None = None):
         for k in kit:
             if k["sku"].startswith("SUB-"):
                 srow = conn.execute("SELECT stock_actual FROM station_inventory WHERE sku=?", (k["sku"],)).fetchone()
-                k["stock_available"] = srow["stock_actual"] if srow else 0
+                brow = conn.execute(
+                    "SELECT qty FROM station_input_buffer WHERE station_level=? AND sku=?",
+                    (d["station_level"], k["sku"])
+                ).fetchone()
+                k["stock_available"] = (srow["stock_actual"] if srow else 0) + (brow["qty"] if brow else 0)
             else:
                 irow = conn.execute("SELECT stock_actual FROM inventory WHERE sku=?", (k["sku"],)).fetchone()
-                k["stock_available"] = irow["stock_actual"] if irow else 0
+                brow = conn.execute(
+                    "SELECT qty FROM station_input_buffer WHERE station_level=? AND sku=?",
+                    (d["station_level"], k["sku"])
+                ).fetchone()
+                k["stock_available"] = (irow["stock_actual"] if irow else 0) + (brow["qty"] if brow else 0)
         d["kit"] = kit
         d["has_stock_to_start"] = all(k["stock_available"] >= k["qty_total"] for k in kit)
         result.append(d)
@@ -123,6 +131,7 @@ async def api_reset_system():
     conn = get_conn()
     conn.execute("DELETE FROM work_orders")
     conn.execute("DELETE FROM material_requests")
+    conn.execute("DELETE FROM station_input_buffer")
     conn.execute("UPDATE andon_status SET state='VERDE', message='Operación normal'")
     excel_res = sync_inventories_from_excel(conn)
     if not excel_res.get("ok"):
@@ -180,32 +189,39 @@ async def api_start_order(order_id: int):
     for b in bom_rows:
         child_sku = b["child_sku"]
         qty_needed = b["qty"] * order["qty_planned"]
+        brow = conn.execute(
+            "SELECT qty FROM station_input_buffer WHERE station_level=? AND sku=?",
+            (order["station_level"], child_sku)
+        ).fetchone()
+        buf_qty = brow["qty"] if brow else 0
+
         if child_sku.startswith("SUB-"):
             st_inv = conn.execute(
                 "SELECT stock_actual, stock_objetivo FROM station_inventory WHERE sku=?",
                 (child_sku,)
             ).fetchone()
-            available = st_inv["stock_actual"] if st_inv else 0
+            st_qty = st_inv["stock_actual"] if st_inv else 0
+            available = buf_qty + st_qty
             if available < qty_needed:
                 conn.close()
                 raise HTTPException(
                     status_code=400,
                     detail=f"BLOQUEADO: Stock insuficiente de {child_sku}. Necesitas {qty_needed} un. para esta orden, pero solo hay {available} un. disponibles. Solicita abastecimiento a la estación anterior."
                 )
-            sub_consumptions.append((child_sku, qty_needed, available, st_inv["stock_objetivo"]))
+            sub_consumptions.append((child_sku, qty_needed, buf_qty, st_qty, st_inv["stock_objetivo"] if st_inv else 2))
         else:
             inv_row = conn.execute(
                 "SELECT stock_actual FROM inventory WHERE sku=?",
                 (child_sku,)
             ).fetchone()
-            stock = inv_row["stock_actual"] if inv_row else 0
+            stock = (inv_row["stock_actual"] if inv_row else 0) + buf_qty
             if stock < qty_needed:
                 conn.close()
                 raise HTTPException(
                     status_code=400,
                     detail=f"BLOQUEADO: Stock insuficiente de {child_sku} en almacén. Necesitas {qty_needed} un., pero solo hay {stock} un. disponibles."
                 )
-            comp_consumptions.append((child_sku, qty_needed))
+            comp_consumptions.append((child_sku, qty_needed, buf_qty))
 
     # Regla DBR: en modo DBR, Nivel 3 (inicio) solo se libera si el Buffer antes del Drum (Nivel 2) tiene < 2 órdenes pendientes
     if CURRENT_MODE == "DBR" and order["station_level"] == 3:
@@ -221,19 +237,35 @@ async def api_start_order(order_id: int):
 
     now = datetime.now().isoformat(timespec="seconds")
 
-    # Descontar stock consumido al iniciar la orden (vinculación real de inventarios con operaciones)
-    for child_sku, qty_needed, available, stock_obj in sub_consumptions:
-        new_stock = max(0, available - qty_needed)
-        new_status = compute_kanban_status(new_stock, stock_obj)
-        conn.execute(
-            "UPDATE station_inventory SET stock_actual=?, status=?, updated_at=? WHERE sku=?",
-            (new_stock, new_status, now, child_sku)
-        )
-    for child_sku, qty_needed in comp_consumptions:
-        conn.execute(
-            "UPDATE inventory SET stock_actual = MAX(0, stock_actual - ?) WHERE sku=?",
-            (qty_needed, child_sku)
-        )
+    # Descontar stock consumido al iniciar la orden (primero del buffer recibido en estación, luego de salida/almacén)
+    for child_sku, qty_needed, buf_qty, st_qty, stock_obj in sub_consumptions:
+        from_buf = min(buf_qty, qty_needed)
+        rem = qty_needed - from_buf
+        if from_buf > 0:
+            conn.execute(
+                "UPDATE station_input_buffer SET qty = MAX(0, qty - ?) WHERE station_level=? AND sku=?",
+                (from_buf, order["station_level"], child_sku)
+            )
+        if rem > 0:
+            new_stock = max(0, st_qty - rem)
+            new_status = compute_kanban_status(new_stock, stock_obj)
+            conn.execute(
+                "UPDATE station_inventory SET stock_actual=?, status=?, updated_at=? WHERE sku=?",
+                (new_stock, new_status, now, child_sku)
+            )
+    for child_sku, qty_needed, buf_qty in comp_consumptions:
+        from_buf = min(buf_qty, qty_needed)
+        rem = qty_needed - from_buf
+        if from_buf > 0:
+            conn.execute(
+                "UPDATE station_input_buffer SET qty = MAX(0, qty - ?) WHERE station_level=? AND sku=?",
+                (from_buf, order["station_level"], child_sku)
+            )
+        if rem > 0:
+            conn.execute(
+                "UPDATE inventory SET stock_actual = MAX(0, stock_actual - ?) WHERE sku=?",
+                (rem, child_sku)
+            )
 
     conn.execute("UPDATE work_orders SET status='EN_PROCESO', started_at=? WHERE id=?", (now, order_id))
     conn.commit()
@@ -451,9 +483,59 @@ async def api_deliver_material_request(req_id: int):
     await manager.broadcast("material_delivered")
     return {"ok": True}
 
+@app.get("/api/station-input-buffer")
+def api_get_station_input_buffer(station_level: int):
+    conn = get_conn()
+    rows = conn.execute("""
+        SELECT b.sku, i.descripcion, b.qty
+        FROM station_input_buffer b
+        JOIN items i ON b.sku = i.sku
+        WHERE b.station_level = ? AND b.qty > 0
+        ORDER BY b.sku ASC
+    """, (station_level,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
 @app.post("/api/material-requests/{req_id}/dispatch")
 async def api_dispatch_direct(req_id: int):
     conn = get_conn()
+    mr = conn.execute("SELECT * FROM material_requests WHERE id=?", (req_id,)).fetchone()
+    if not mr:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Solicitud no encontrada")
+    if mr["status"] == "DESPACHADA":
+        conn.close()
+        return {"ok": True}
+
+    qty = mr["qty_requested"] or 1
+    sku = mr["sku_context"]
+    now = datetime.now().isoformat(timespec="seconds")
+
+    if (mr["target_type"] or "ALMACEN") == "ESTACION":
+        if sku.startswith("SUB-"):
+            st_row = conn.execute("SELECT stock_actual, stock_objetivo FROM station_inventory WHERE sku=?", (sku,)).fetchone()
+            if not st_row or st_row["stock_actual"] < qty:
+                conn.close()
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"No tienes suficiente inventario de {sku} para despachar ({qty} un. pedidas, {st_row['stock_actual'] if st_row else 0} un. disponibles)."
+                )
+            new_stock = max(0, st_row["stock_actual"] - qty)
+            new_status = compute_kanban_status(new_stock, st_row["stock_objetivo"])
+            conn.execute(
+                "UPDATE station_inventory SET stock_actual=?, status=?, updated_at=? WHERE sku=?",
+                (new_stock, new_status, now, sku)
+            )
+        else:
+            # Ej. Externo despachando COM-04 a Estación 2
+            conn.execute("UPDATE inventory SET stock_actual = MAX(0, stock_actual - ?) WHERE sku=?", (qty, sku))
+
+        # Sumar al inventario recibido de la estación que pidió
+        conn.execute("""
+            INSERT INTO station_input_buffer (station_level, sku, qty) VALUES (?, ?, ?)
+            ON CONFLICT(station_level, sku) DO UPDATE SET qty = qty + excluded.qty
+        """, (mr["station_level"], sku, qty))
+
     conn.execute("UPDATE material_requests SET status='DESPACHADA' WHERE id=?", (req_id,))
     conn.commit()
     conn.close()

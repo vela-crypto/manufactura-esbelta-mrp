@@ -103,6 +103,10 @@
           </div>
         </div>
         <div id="station-output-inventory" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+        <div id="station-input-buffer-box" class="hidden pt-2 border-t border-slate-800">
+          <div class="text-xs font-bold text-sky-400 uppercase mb-2">Subproductos Recibidos en esta Estación</div>
+          <div id="station-input-buffer" class="flex flex-wrap gap-2"></div>
+        </div>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -425,9 +429,10 @@
 
     async function loadStationView() {
       const lvl = document.getElementById('station-select').value;
-      const [orders, stInv, incomingReqs, outgoingReqs] = await Promise.all([
+      const [orders, stInv, inBuf, incomingReqs, outgoingReqs] = await Promise.all([
         fetch(`/api/orders?station_level=${lvl}`).then(r => r.json()),
         fetch(`/api/station-inventory?station_level=${lvl}`).then(r => r.json()),
+        fetch(`/api/station-input-buffer?station_level=${lvl}`).then(r => r.json()),
         fetch(`/api/material-requests?target_type=ESTACION&target_station_level=${lvl}`).then(r => r.json()),
         fetch(`/api/material-requests?station_level=${lvl}`).then(r => r.json())
       ]);
@@ -455,7 +460,18 @@
         alertBox.innerHTML = '';
       }
 
-      // 2. Tarjetas de Inventario Final de la Estación
+      // 2. Tarjetas de Inventario Final de la Estación y Buffer Recibido
+      const bufBox = document.getElementById('station-input-buffer-box');
+      if (inBuf.length) {
+        bufBox.classList.remove('hidden');
+        document.getElementById('station-input-buffer').innerHTML = inBuf.map(b => `
+          <div class="px-3 py-1.5 rounded-lg bg-sky-950/60 border border-sky-500/40 text-xs">
+            <strong class="text-sky-300">${b.sku}</strong> · ${b.descripcion}: <strong class="text-white">${b.qty} un.</strong>
+          </div>
+        `).join('');
+      } else {
+        bufBox.classList.add('hidden');
+      }
       document.getElementById('station-output-inventory').innerHTML = stInv.map(item => {
         const st = kanbanCardStyle(item.status);
         return `
@@ -733,7 +749,11 @@
     }
 
     async function dispatchReq(id) {
-      await fetch(`/api/material-requests/${id}/dispatch`, { method: 'POST' });
+      const res = await fetch(`/api/material-requests/${id}/dispatch`, { method: 'POST' });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || 'No se pudo despachar');
+      }
       refreshAll();
     }
 

@@ -146,6 +146,12 @@ def init_db():
         updated_at TEXT,
         FOREIGN KEY(sku) REFERENCES items(sku)
     );
+    CREATE TABLE IF NOT EXISTS station_input_buffer (
+        station_level INTEGER NOT NULL,
+        sku TEXT NOT NULL,
+        qty INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (station_level, sku)
+    );
     CREATE TABLE IF NOT EXISTS andon_status (
         station_level INTEGER PRIMARY KEY,
         station_name TEXT,
