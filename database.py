@@ -200,11 +200,14 @@ def init_db():
         sync_inventories_from_excel(conn)
     if cur.execute("SELECT COUNT(*) FROM andon_status").fetchone()[0] == 0:
         cur.executemany("INSERT INTO andon_status VALUES (?,?,?,?)", [
+            (4, "Externo: Pre-armado Llantas (COM-04)", "VERDE", "Operación normal"),
             (3, "Estación 1: Chasis (Nivel 3)", "VERDE", "Operación normal"),
             (2, "Estación 2: Rodante (Nivel 2)", "VERDE", "Operación normal"),
             (1, "Estación 3: Cabina/Equipado (Nivel 1)", "VERDE", "Operación normal"),
             (0, "Estación 4: Ensamble Final (Nivel 0)", "VERDE", "Operación normal"),
         ])
+    else:
+        cur.execute("INSERT OR IGNORE INTO andon_status VALUES (4, 'Externo: Pre-armado Llantas (COM-04)', 'VERDE', 'Operación normal')")
     conn.commit()
     conn.close()
 

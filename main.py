@@ -477,14 +477,16 @@ def api_get_andon():
         s["active_ot"] = dict(active) if active else None
         s["counts"] = {c["status"]: c["c"] for c in counts}
 
-    inv_alerts = [dict(r) for r in conn.execute("""
-        SELECT inv.sku, i.descripcion, inv.stock_actual, inv.stock_minimo
-        FROM inventory inv
-        JOIN items i ON inv.sku = i.sku
-        WHERE inv.stock_actual <= inv.stock_minimo * 1.5
-        ORDER BY inv.stock_actual ASC
-        LIMIT 8
-    """).fetchall()]
+    # Estado de trabajo de Almacén (solo si está trabajando o disponible, sin tarjetas de materiales)
+    wh_pending = conn.execute("SELECT COUNT(*) as c FROM material_requests WHERE target_type='ALMACEN' AND status='PENDIENTE'").fetchone()["c"]
+    wh_pickup = conn.execute("SELECT COUNT(*) as c FROM material_requests WHERE target_type='ALMACEN' AND status='LISTO_RECOJO'").fetchone()["c"]
+    wh_transit = conn.execute("SELECT COUNT(*) as c FROM material_requests WHERE target_type='ALMACEN' AND status='EN_CAMINO'").fetchone()["c"]
+    warehouse_status = {
+        "is_working": (wh_pending + wh_pickup + wh_transit) > 0,
+        "pending": wh_pending,
+        "pickup": wh_pickup,
+        "transit": wh_transit,
+    }
 
     # Estado de pedidos finales (PT-01..PT-04)
     pt_orders = [dict(r) for r in conn.execute("""
@@ -516,7 +518,7 @@ def api_get_andon():
     conn.close()
     return {
         "stations": stations,
-        "inventory_alerts": inv_alerts,
+        "warehouse_status": warehouse_status,
         "order_progress": pt_orders,
         "station_inventory": station_inv
     }

@@ -192,10 +192,6 @@
         <h2 class="text-sm font-bold text-slate-400 uppercase mb-2">Tarjetas de Estado de Pedidos (PT-01 .. PT-04)</h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" id="andon-orders"></div>
       </div>
-      <div>
-        <h2 class="text-sm font-bold text-slate-400 uppercase mb-2">Tarjetas de Inventario (Almacén)</h2>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3" id="andon-inventory"></div>
-      </div>
     </section>
   </main>
 
@@ -375,10 +371,11 @@
           </div>
           <ul class="space-y-0.5 text-xs text-slate-300 border-t border-slate-800 pt-2">
             ${o.kit.map(k => {
+              const isSub = k.sku.startsWith('SUB-');
               const ok = (k.stock_available ?? 0) >= k.qty_total;
               return `<li class="flex justify-between gap-2">
                 <span class="truncate"><strong class="text-amber-300">${k.sku}</strong> ${k.descripcion}</span>
-                <span class="whitespace-nowrap">${k.qty_total} <span class="${ok ? 'text-emerald-400' : 'text-rose-400 font-bold'} text-[11px]">(stk: ${k.stock_available ?? 0})</span></span>
+                <span class="whitespace-nowrap">${k.qty_total} un.${isSub ? ` <span class="${ok ? 'text-emerald-400' : 'text-rose-400 font-bold'} text-[11px]">(stk: ${k.stock_available ?? 0})</span>` : ''}</span>
               </li>`;
             }).join('')}
           </ul>
@@ -679,6 +676,18 @@
         AMARILLO: 'border-amber-500 bg-amber-950/40 text-amber-300',
         ROJO: 'border-rose-500 bg-rose-950/40 text-rose-300'
       };
+      const wh = data.warehouse_status || { is_working: false, pending: 0, pickup: 0, transit: 0 };
+      const whCard = `
+        <div class="rounded-xl border-2 p-4 ${wh.is_working ? 'border-amber-500 bg-amber-950/40 text-amber-300' : 'border-emerald-500 bg-emerald-950/40 text-emerald-300'}">
+          <div class="text-xs uppercase font-bold opacity-80">Estado: ${wh.is_working ? 'TRABAJANDO' : 'DISPONIBLE'}</div>
+          <div class="text-base font-bold text-white mt-1">Almacén y Despacho</div>
+          <div class="text-xs mt-1">${wh.is_working ? 'Atendiendo solicitudes de estaciones' : 'Sin pedidos pendientes'}</div>
+          <div class="mt-2 pt-2 border-t border-white/10 text-xs text-white space-y-0.5">
+            <div>Por preparar: <strong>${wh.pending}</strong> · Listo recojo: <strong>${wh.pickup}</strong> · En camino: <strong>${wh.transit}</strong></div>
+          </div>
+        </div>
+      `;
+
       document.getElementById('andon-grid').innerHTML = data.stations.map(r => `
         <div class="rounded-xl border-2 p-4 ${colors[r.state] || colors.VERDE}">
           <div class="text-xs uppercase font-bold opacity-80">Estado: ${r.state}</div>
@@ -690,7 +699,7 @@
             ${r.pending_inter_requests > 0 ? `<div class="text-rose-300 font-bold">Pedido entrante pendiente (${r.pending_inter_requests})</div>` : ''}
           </div>
         </div>
-      `).join('');
+      `).join('') + whCard;
 
       document.getElementById('andon-station-inventory').innerHTML = (data.station_inventory || []).map(item => {
         const st = kanbanCardStyle(item.status);
@@ -713,14 +722,6 @@
           <div class="text-sm font-bold text-white">${p.descripcion}</div>
           <div class="text-xs text-slate-300 mt-1">Avance: <strong>${p.qty_done} / ${p.qty_planned}</strong></div>
           <span class="inline-block mt-2 px-2 py-0.5 rounded border text-xs ${badge(p.status)}">${p.status}</span>
-        </div>
-      `).join('');
-
-      document.getElementById('andon-inventory').innerHTML = data.inventory_alerts.map(i => `
-        <div class="rounded-xl border border-slate-800 bg-slate-900 p-3">
-          <div class="text-xs font-bold text-amber-300">${i.sku}</div>
-          <div class="text-xs text-slate-400 truncate">${i.descripcion}</div>
-          <div class="text-sm font-bold mt-1 ${i.stock_actual <= i.stock_minimo ? 'text-rose-400' : 'text-emerald-400'}">${i.stock_actual} un.</div>
         </div>
       `).join('');
     }
