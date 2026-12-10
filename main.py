@@ -45,6 +45,7 @@ class StationInventoryAdjust(BaseModel):
     sku: str
     delta: int | None = None
     set_value: int | None = None
+    stock_objetivo: int | None = None
 
 class ConnectionManager:
     def __init__(self):
@@ -296,18 +297,18 @@ async def api_adjust_station_inventory(req: StationInventoryAdjust):
     elif req.delta is not None:
         new_stock = max(0, row["stock_actual"] + req.delta)
     else:
-        conn.close()
-        raise HTTPException(status_code=400, detail="Debe indicar delta o set_value")
-    new_status = compute_kanban_status(new_stock, row["stock_objetivo"])
+        new_stock = row["stock_actual"]
+    new_obj = max(0, req.stock_objetivo) if req.stock_objetivo is not None else row["stock_objetivo"]
+    new_status = compute_kanban_status(new_stock, new_obj)
     now = datetime.now().isoformat(timespec="seconds")
     conn.execute(
-        "UPDATE station_inventory SET stock_actual=?, status=?, updated_at=? WHERE sku=?",
-        (new_stock, new_status, now, req.sku)
+        "UPDATE station_inventory SET stock_actual=?, stock_objetivo=?, status=?, updated_at=? WHERE sku=?",
+        (new_stock, new_obj, new_status, now, req.sku)
     )
     conn.commit()
     conn.close()
     await manager.broadcast("station_inventory_updated")
-    return {"ok": True, "sku": req.sku, "stock_actual": new_stock, "stock_objetivo": row["stock_objetivo"], "status": new_status}
+    return {"ok": True, "sku": req.sku, "stock_actual": new_stock, "stock_objetivo": new_obj, "status": new_status}
 
 @app.get("/api/inventory")
 def api_get_inventory():

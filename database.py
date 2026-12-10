@@ -44,6 +44,7 @@ ITEMS_SEED = [
     ("COM-01", "Componente Común", 3, "Rueda de tracción grande", "Universal", "Plástico Negro", 2, "FOQ(200)", 50),
     ("COM-02", "Componente Común", 3, "Aro / tapacubo central", "Universal", "Plástico Amarillo", 2, "FOQ(200)", 50),
     ("COM-03", "Tornillería / Fijación", 3, "Tornillo de ensamble roscado", "Universal", "Plástico Gris", 1, "Min-Max(500)", 100),
+    ("COM-04", "Subensamble Externo", 3, "Rueda armada (Llanta con Aro)", "Universal", "Plástico Negro/Amarillo", 1, "LFL", 20),
     ("CAB-01", "Componente Cabina", 2, "Cuerpo de cabina con faros", "Camión", "Plástico Amarillo", 2, "FOQ(50)", 10),
     ("CAB-02", "Componente Cabina", 2, "Ventana de cabina (negro/gris)", "Camión", "Plástico Negro/Gris", 2, "FOQ(50)", 10),
     ("CAB-03", "Componente Cabina", 2, "Rejilla frontal de cabina", "Camión", "Plástico Negro", 2, "FOQ(50)", 10),
@@ -68,9 +69,11 @@ BOM_SEED = [
     # Nivel 1 -> Nivel 2
     ("SUB-12", "SUB-11", 1), ("SUB-12", "CAB-01", 1), ("SUB-12", "CAB-02", 1), ("SUB-12", "CAB-03", 1), ("SUB-12", "COM-03", 3),
     ("SUB-22", "SUB-21", 1), ("SUB-22", "CAB-04", 1), ("SUB-22", "CAB-05", 1), ("SUB-22", "CAB-06", 1), ("SUB-22", "CAB-07", 1), ("SUB-22", "COM-03", 3),
-    # Nivel 2 -> Nivel 3
-    ("SUB-11", "SUB-01", 1), ("SUB-11", "COM-01", 4), ("SUB-11", "COM-02", 4), ("SUB-11", "COM-03", 4),
-    ("SUB-21", "SUB-02", 1), ("SUB-21", "COM-01", 4), ("SUB-21", "COM-02", 4), ("SUB-21", "COM-03", 4),
+    # Nivel 2 -> Nivel 3 (ahora usa COM-04: Llanta con Aro pre-armada externamente)
+    ("SUB-11", "SUB-01", 1), ("SUB-11", "COM-04", 4), ("SUB-11", "COM-03", 4),
+    ("SUB-21", "SUB-02", 1), ("SUB-21", "COM-04", 4), ("SUB-21", "COM-03", 4),
+    # Pre-armado externo de llanta con aro
+    ("COM-04", "COM-01", 1), ("COM-04", "COM-02", 1),
     # Nivel 3 -> Nivel 4 (mitades distintas + 2 tornillos de fijación del chasis)
     ("SUB-01", "CHA-01", 1), ("SUB-01", "CHA-02", 1), ("SUB-01", "COM-03", 2),
     ("SUB-02", "CHA-03", 1), ("SUB-02", "CHA-04", 1), ("SUB-02", "COM-03", 2),
@@ -166,11 +169,26 @@ def init_db():
 
     if cur.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0:
         cur.executemany("INSERT INTO items VALUES (?,?,?,?,?,?,?,?,?)", ITEMS_SEED)
+    else:
+        cur.execute("INSERT OR IGNORE INTO items VALUES (?,?,?,?,?,?,?,?,?)",
+                    ("COM-04", "Subensamble Externo", 3, "Rueda armada (Llanta con Aro)", "Universal", "Plástico Negro/Amarillo", 1, "LFL", 20))
     if cur.execute("SELECT COUNT(*) FROM bill_of_materials").fetchone()[0] == 0:
         cur.executemany("INSERT INTO bill_of_materials (parent_sku, child_sku, qty) VALUES (?,?,?)", BOM_SEED)
+    else:
+        # Asegurar migración a COM-04 en SUB-11 y SUB-21
+        has_com04 = cur.execute("SELECT COUNT(*) FROM bill_of_materials WHERE parent_sku='SUB-11' AND child_sku='COM-04'").fetchone()[0]
+        if not has_com04:
+            cur.execute("DELETE FROM bill_of_materials WHERE parent_sku IN ('SUB-11', 'SUB-21', 'COM-04')")
+            cur.executemany("INSERT INTO bill_of_materials (parent_sku, child_sku, qty) VALUES (?,?,?)", [
+                ("SUB-11", "SUB-01", 1), ("SUB-11", "COM-04", 4), ("SUB-11", "COM-03", 4),
+                ("SUB-21", "SUB-02", 1), ("SUB-21", "COM-04", 4), ("SUB-21", "COM-03", 4),
+                ("COM-04", "COM-01", 1), ("COM-04", "COM-02", 1),
+            ])
     if cur.execute("SELECT COUNT(*) FROM inventory").fetchone()[0] == 0:
         inv_seed = [(row[0], 100 if row[2] >= 3 else 50, row[8]) for row in ITEMS_SEED if not row[0].startswith("PT-") and not row[0].startswith("SUB-")]
         cur.executemany("INSERT INTO inventory (sku, stock_actual, stock_minimo) VALUES (?,?,?)", inv_seed)
+    else:
+        cur.execute("INSERT OR IGNORE INTO inventory (sku, stock_actual, stock_minimo) VALUES ('COM-04', 100, 20)")
     if cur.execute("SELECT COUNT(*) FROM station_inventory").fetchone()[0] == 0:
         now = datetime.now().isoformat(timespec="seconds")
         st_seed = [(sku, lvl, qty, obj, compute_kanban_status(qty, obj), now) for sku, lvl, qty, obj in STATION_INVENTORY_SEED]

@@ -81,6 +81,7 @@
             <option value="2">Estación 2: Rodante (Nivel 2)</option>
             <option value="1">Estación 3: Cabina / Equipado (Nivel 1)</option>
             <option value="0">Estación 4: Ensamble Final (Nivel 0)</option>
+            <option value="4">Externo: Pre-armado Llantas (COM-04)</option>
           </select>
         </div>
         <div class="flex gap-2">
@@ -160,6 +161,12 @@
           <div id="warehouse-inventory" class="space-y-2 text-xs max-h-[500px] overflow-y-auto"></div>
         </div>
       </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <h2 class="text-base font-bold text-emerald-400">Inventarios Iniciales y Meta Pull por Estación (Subproductos / PT)</h2>
+        <p class="text-xs text-slate-400">Ajusta el stock inicial y la meta Kanban (objetivo) de cada estación directo aquí el día del examen, sin tocar Git.</p>
+        <div id="warehouse-station-inventory" class="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs"></div>
+      </div>
     </section>
 
     <!-- 4. REPARTIDOR / OPERARIO DE DESPACHO (CELULAR) -->
@@ -211,6 +218,9 @@
         { value: 'PT-02', label: 'PT-02 (Aplanadora)' },
         { value: 'PT-03', label: 'PT-03 (Excavadora)' },
         { value: 'PT-04', label: 'PT-04 (Volquete)' }
+      ],
+      '4': [
+        { value: 'COM-04', label: 'COM-04 (Llanta con Aro: COM-01 + COM-02)' }
       ]
     };
 
@@ -218,7 +228,8 @@
       '3': 'Estación 1 (Chasis)',
       '2': 'Estación 2 (Rodante)',
       '1': 'Estación 3 (Cabina)',
-      '0': 'Estación 4 (Final)'
+      '0': 'Estación 4 (Final)',
+      '4': 'Externo (Llantas)'
     };
 
     const PREV_STATION_LEVEL = { '2': '3', '1': '2', '0': '1' };
@@ -525,9 +536,10 @@
     }
 
     async function loadWarehouse() {
-      const [reqs, inv] = await Promise.all([
+      const [reqs, inv, stInv] = await Promise.all([
         fetch('/api/material-requests?target_type=ALMACEN').then(r => r.json()),
-        fetch('/api/inventory').then(r => r.json())
+        fetch('/api/inventory').then(r => r.json()),
+        fetch('/api/station-inventory').then(r => r.json())
       ]);
       document.getElementById('warehouse-requests').innerHTML = reqs.length ? reqs.map(r => `
         <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
@@ -542,19 +554,39 @@
       `).join('') : '<p class="text-slate-500">Sin solicitudes pendientes.</p>';
 
       const invContainer = document.getElementById('warehouse-inventory');
-      if (invContainer && invContainer.contains(document.activeElement)) return;
-      invContainer.innerHTML = inv.map(i => `
-        <div class="p-2 rounded bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <strong class="text-amber-300">${i.sku}</strong> · ${i.descripcion}
+      if (!invContainer || !invContainer.contains(document.activeElement)) {
+        invContainer.innerHTML = inv.map(i => `
+          <div class="p-2 rounded bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong class="text-amber-300">${i.sku}</strong> · ${i.descripcion}
+            </div>
+            <div class="flex items-center gap-1.5">
+              <input id="inv-${i.sku}" type="number" value="${i.stock_actual}" min="0" class="w-16 px-2 py-1 rounded bg-slate-800 border border-slate-700 text-right font-bold ${i.stock_actual <= i.stock_minimo ? 'text-rose-400' : 'text-emerald-400'}" />
+              <button onclick="setStock('${i.sku}')" class="px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold">Guardar</button>
+              <button onclick="restock('${i.sku}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">+20</button>
+            </div>
           </div>
-          <div class="flex items-center gap-1.5">
-            <input id="inv-${i.sku}" type="number" value="${i.stock_actual}" min="0" class="w-16 px-2 py-1 rounded bg-slate-800 border border-slate-700 text-right font-bold ${i.stock_actual <= i.stock_minimo ? 'text-rose-400' : 'text-emerald-400'}" />
-            <button onclick="setStock('${i.sku}')" class="px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold">Guardar</button>
-            <button onclick="restock('${i.sku}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">+20</button>
+        `).join('');
+      }
+
+      const stContainer = document.getElementById('warehouse-station-inventory');
+      if (stContainer && !stContainer.contains(document.activeElement)) {
+        stContainer.innerHTML = stInv.map(s => `
+          <div class="p-2.5 rounded bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-[11px] text-slate-400">${STATION_LABEL[String(s.station_level)] || ('Nivel ' + s.station_level)}</div>
+              <strong class="text-emerald-300">${s.sku}</strong> · ${s.descripcion}
+            </div>
+            <div class="flex items-center gap-1.5">
+              <label class="text-[10px] text-slate-400">Stock:</label>
+              <input id="st-act-${s.sku}" type="number" value="${s.stock_actual}" min="0" class="w-14 px-2 py-1 rounded bg-slate-800 border border-slate-700 text-right font-bold text-white" />
+              <label class="text-[10px] text-slate-400">Meta:</label>
+              <input id="st-obj-${s.sku}" type="number" value="${s.stock_objetivo}" min="0" class="w-14 px-2 py-1 rounded bg-slate-800 border border-slate-700 text-right font-bold text-amber-300" />
+              <button onclick="setStationStock('${s.sku}')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Guardar</button>
+            </div>
           </div>
-        </div>
-      `).join('');
+        `).join('');
+      }
     }
 
     async function loadDelivery() {
@@ -599,6 +631,16 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sku, stock_actual: val })
+      });
+      refreshAll();
+    }
+    async function setStationStock(sku) {
+      const set_value = +document.getElementById(`st-act-${sku}`).value;
+      const stock_objetivo = +document.getElementById(`st-obj-${sku}`).value;
+      await fetch('/api/station-inventory/adjust', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku, set_value, stock_objetivo })
       });
       refreshAll();
     }
