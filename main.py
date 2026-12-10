@@ -37,6 +37,10 @@ class RestockRequest(BaseModel):
     sku: str
     qty: int
 
+class InventorySetRequest(BaseModel):
+    sku: str
+    stock_actual: int
+
 class StationInventoryAdjust(BaseModel):
     sku: str
     delta: int | None = None
@@ -326,6 +330,15 @@ async def api_restock_inventory(req: RestockRequest):
     await manager.broadcast("inventory_updated")
     return {"ok": True}
 
+@app.post("/api/inventory/set")
+async def api_set_inventory(req: InventorySetRequest):
+    conn = get_conn()
+    conn.execute("UPDATE inventory SET stock_actual = ? WHERE sku = ?", (max(0, req.stock_actual), req.sku))
+    conn.commit()
+    conn.close()
+    await manager.broadcast("inventory_updated")
+    return {"ok": True}
+
 @app.get("/api/material-requests")
 def api_get_material_requests(
     target_type: str | None = None,
@@ -386,25 +399,19 @@ async def api_create_material_request(req: MaterialRequestCreate):
     await manager.broadcast("material_requested")
     return {"ok": True, "summary": summary, "target_type": target_type, "target_station_level": target_station_level}
 
-@app.post("/api/material-requests/{req_id}/dispatch")
-async def api_dispatch_material_request(req_id: int):
+@app.post("/api/material-requests/{req_id}/prepare")
+async def api_prepare_material_request(req_id: int):
     conn = get_conn()
     mr = conn.execute("SELECT * FROM material_requests WHERE id=?", (req_id,)).fetchone()
     if not mr:
         conn.close()
         raise HTTPException(status_code=404, detail="Solicitud no encontrada")
-    if mr["status"] == "DESPACHADA":
+    if mr["status"] != "PENDIENTE":
         conn.close()
         return {"ok": True}
 
-    now = datetime.now().isoformat(timespec="seconds")
     target_type = mr["target_type"] or "ALMACEN"
-    if target_type == "ESTACION":
-        # El descuento real del subensamble ocurre cuando la estación cliente presiona "Iniciar" en su OT,
-        # evitando doble descuento. Aquí solo confirmamos el abastecimiento de la solicitud.
-        pass
-    else:
-        # Descontar del inventario de almacén según items_summary (ej. "4x COM-01, 4x COM-02")
+    if target_type != "ESTACION":
         for part in mr["items_summary"].split(","):
             part = part.strip()
             if "x " in part:
@@ -415,6 +422,33 @@ async def api_dispatch_material_request(req_id: int):
                 except ValueError:
                     pass
 
+    conn.execute("UPDATE material_requests SET status='LISTO_RECOJO' WHERE id=?", (req_id,))
+    conn.commit()
+    conn.close()
+    await manager.broadcast("material_prepared")
+    return {"ok": True}
+
+@app.post("/api/material-requests/{req_id}/pickup")
+async def api_pickup_material_request(req_id: int):
+    conn = get_conn()
+    conn.execute("UPDATE material_requests SET status='EN_CAMINO' WHERE id=? AND status='LISTO_RECOJO'", (req_id,))
+    conn.commit()
+    conn.close()
+    await manager.broadcast("material_picked_up")
+    return {"ok": True}
+
+@app.post("/api/material-requests/{req_id}/deliver")
+async def api_deliver_material_request(req_id: int):
+    conn = get_conn()
+    conn.execute("UPDATE material_requests SET status='DESPACHADA' WHERE id=? AND status='EN_CAMINO'", (req_id,))
+    conn.commit()
+    conn.close()
+    await manager.broadcast("material_delivered")
+    return {"ok": True}
+
+@app.post("/api/material-requests/{req_id}/dispatch")
+async def api_dispatch_direct(req_id: int):
+    conn = get_conn()
     conn.execute("UPDATE material_requests SET status='DESPACHADA' WHERE id=?", (req_id,))
     conn.commit()
     conn.close()

@@ -16,7 +16,8 @@
       <button onclick="showTab('planner')" id="tab-planner" class="px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-semibold text-sm">1. Planificador MRP</button>
       <button onclick="showTab('station')" id="tab-station" class="px-3 py-1.5 rounded bg-slate-800 text-slate-200 text-sm">2. Estación (3 Buzones)</button>
       <button onclick="showTab('warehouse')" id="tab-warehouse" class="px-3 py-1.5 rounded bg-slate-800 text-slate-200 text-sm">3. Almacenero</button>
-      <button onclick="showTab('andon')" id="tab-andon" class="px-3 py-1.5 rounded bg-slate-800 text-slate-200 text-sm">4. Tablero Andon</button>
+      <button onclick="showTab('delivery')" id="tab-delivery" class="px-3 py-1.5 rounded bg-slate-800 text-slate-200 text-sm">4. Repartidor (Despacho)</button>
+      <button onclick="showTab('andon')" id="tab-andon" class="px-3 py-1.5 rounded bg-slate-800 text-slate-200 text-sm">5. Tablero Andon</button>
     </nav>
   </header>
 
@@ -161,7 +162,16 @@
       </div>
     </section>
 
-    <!-- 4. TABLERO ANDON -->
+    <!-- 4. REPARTIDOR / OPERARIO DE DESPACHO (CELULAR) -->
+    <section id="view-delivery" class="hidden space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <h2 class="text-base font-bold text-emerald-400">Órdenes de Despacho (Celular Repartidor)</h2>
+        <p class="text-xs text-slate-400">Recoge los kits preparados en Almacén y entrégalos en la estación destino.</p>
+        <div id="delivery-orders" class="space-y-3 text-sm"></div>
+      </div>
+    </section>
+
+    <!-- 5. TABLERO ANDON -->
     <section id="view-andon" class="hidden space-y-6">
       <div>
         <h2 class="text-sm font-bold text-slate-400 uppercase mb-2">Estado en Vivo de Estaciones</h2>
@@ -269,7 +279,7 @@
     setInterval(refreshAll, 2000);
 
     function showTab(tab) {
-      ['planner', 'station', 'warehouse', 'andon'].forEach(t => {
+      ['planner', 'station', 'warehouse', 'delivery', 'andon'].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
         document.getElementById(`tab-${t}`).className = t === tab
           ? 'px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-semibold text-sm'
@@ -526,26 +536,70 @@
             <div class="font-semibold">${r.items_summary}</div>
           </div>
           ${r.status === 'PENDIENTE'
-            ? `<button onclick="dispatchReq(${r.id})" class="px-3 py-1.5 rounded bg-emerald-500 text-slate-950 font-bold text-xs">Despachar</button>`
+            ? `<button onclick="prepareReq(${r.id})" class="px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-bold text-xs">Listo para Recojo</button>`
             : `<span class="px-2 py-1 rounded border text-xs ${badge(r.status)}">${r.status}</span>`}
         </div>
       `).join('') : '<p class="text-slate-500">Sin solicitudes pendientes.</p>';
 
-      document.getElementById('warehouse-inventory').innerHTML = inv.map(i => `
-        <div class="p-2 rounded bg-slate-950 border border-slate-800 flex items-center justify-between">
+      const invContainer = document.getElementById('warehouse-inventory');
+      if (invContainer && invContainer.contains(document.activeElement)) return;
+      invContainer.innerHTML = inv.map(i => `
+        <div class="p-2 rounded bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div>
             <strong class="text-amber-300">${i.sku}</strong> · ${i.descripcion}
           </div>
-          <div class="flex items-center gap-2">
-            <span class="${i.stock_actual <= i.stock_minimo ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}">${i.stock_actual} un.</span>
+          <div class="flex items-center gap-1.5">
+            <input id="inv-${i.sku}" type="number" value="${i.stock_actual}" min="0" class="w-16 px-2 py-1 rounded bg-slate-800 border border-slate-700 text-right font-bold ${i.stock_actual <= i.stock_minimo ? 'text-rose-400' : 'text-emerald-400'}" />
+            <button onclick="setStock('${i.sku}')" class="px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold">Guardar</button>
             <button onclick="restock('${i.sku}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white">+20</button>
           </div>
         </div>
       `).join('');
     }
 
-    async function dispatchReq(id) {
-      await fetch(`/api/material-requests/${id}/dispatch`, { method: 'POST' });
+    async function loadDelivery() {
+      const reqs = await fetch('/api/material-requests?target_type=ALMACEN').then(r => r.json());
+      const active = reqs.filter(r => ['LISTO_RECOJO', 'EN_CAMINO', 'DESPACHADA'].includes(r.status));
+      const el = document.getElementById('delivery-orders');
+      if (!el) return;
+      el.innerHTML = active.length ? active.map(r => `
+        <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+          <div class="flex justify-between items-start gap-2">
+            <div>
+              <div class="text-xs text-sky-400 font-bold">Destino: ${STATION_LABEL[String(r.station_level)] || ('Nivel ' + r.station_level)}</div>
+              <div class="font-bold text-base text-white mt-0.5">${r.items_summary}</div>
+              <div class="text-xs text-slate-400">Para: ${r.sku_context}</div>
+            </div>
+            <span class="px-2.5 py-1 rounded border text-xs font-bold ${badge(r.status)}">${r.status}</span>
+          </div>
+          ${r.status === 'LISTO_RECOJO'
+            ? `<button onclick="pickupReq(${r.id})" class="w-full py-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm">Recogido de Almacén</button>`
+            : r.status === 'EN_CAMINO'
+              ? `<button onclick="deliverReq(${r.id})" class="w-full py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm">Entregado en Estación</button>`
+              : ''}
+        </div>
+      `).join('') : '<p class="text-slate-500">Sin pedidos listos para recoger.</p>';
+    }
+
+    async function prepareReq(id) {
+      await fetch(`/api/material-requests/${id}/prepare`, { method: 'POST' });
+      refreshAll();
+    }
+    async function pickupReq(id) {
+      await fetch(`/api/material-requests/${id}/pickup`, { method: 'POST' });
+      refreshAll();
+    }
+    async function deliverReq(id) {
+      await fetch(`/api/material-requests/${id}/deliver`, { method: 'POST' });
+      refreshAll();
+    }
+    async function setStock(sku) {
+      const val = +document.getElementById(`inv-${sku}`).value;
+      await fetch('/api/inventory/set', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku, stock_actual: val })
+      });
       refreshAll();
     }
     async function restock(sku) {
@@ -626,11 +680,17 @@
       document.getElementById('active-mode-badge').textContent = data.mode;
     }
 
+    async function dispatchReq(id) {
+      await fetch(`/api/material-requests/${id}/dispatch`, { method: 'POST' });
+      refreshAll();
+    }
+
     function refreshAll() {
       syncModeBadge();
       loadPlannerOrders();
       loadStationView();
       loadWarehouse();
+      loadDelivery();
       loadAndon();
     }
     updateReqTargetOptions();
