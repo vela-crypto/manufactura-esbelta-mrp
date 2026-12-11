@@ -55,8 +55,8 @@
           <button onclick="runMRP()" class="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold">
             Ejecutar Explosión MRP y Generar Correlativos (OT)
           </button>
-          <button onclick="reloadFromExcel()" class="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold">
-            Recargar Inventarios desde Excel
+          <button onclick="downloadTimes()" class="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
+            Descargar Tiempos (Excel)
           </button>
           <button onclick="resetSystem()" class="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold">
             Reiniciar Turno (Limpiar Todo)
@@ -158,8 +158,8 @@
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-base font-bold text-amber-400">Control de Inventarios (Almacén)</h2>
-            <button onclick="reloadFromExcel()" class="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs">
-              Recargar desde Excel
+            <button onclick="downloadTimes()" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs">
+              Descargar Tiempos
             </button>
           </div>
           <div id="warehouse-inventory" class="space-y-2 text-xs max-h-[500px] overflow-y-auto"></div>
@@ -271,19 +271,15 @@
       sel.innerHTML = opts.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
     }
 
-    async function reloadFromExcel() {
-      const res = await fetch('/api/config/reload-excel', { method: 'POST' });
-      const data = await res.json();
+    let currentTab = 'planner';
+
+    function downloadTimes() {
       const fb = document.getElementById('excel-feedback');
-      if (!res.ok) {
-        alert(data.detail || 'No se pudo leer el Excel');
-        if (fb) fb.textContent = data.detail || 'Error leyendo Excel';
-        return;
-      }
-      const msg = `Excel recargado (${data.sheet}): ${data.updated_warehouse} ítems de almacén y ${data.updated_stations} ítems de estaciones.`;
-      if (fb) fb.textContent = msg;
-      alert(msg);
-      refreshAll();
+      if (fb) fb.textContent = 'Generando descarga de tiempos (Órdenes, Almacén, Transporte y Andon)...';
+      window.location.href = '/api/export/tiempos';
+      setTimeout(() => {
+        if (fb) fb.textContent = 'Archivo de tiempos descargado.';
+      }, 1500);
     }
 
     function connectWS() {
@@ -297,6 +293,7 @@
     setInterval(refreshAll, 2000);
 
     function showTab(tab) {
+      currentTab = tab;
       ['planner', 'station', 'warehouse', 'delivery', 'andon'].forEach(t => {
         document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
         document.getElementById(`tab-${t}`).className = t === tab
@@ -759,11 +756,11 @@
 
     function refreshAll() {
       syncModeBadge();
-      loadPlannerOrders();
-      loadStationView();
-      loadWarehouse();
-      loadDelivery();
-      loadAndon();
+      if (currentTab === 'planner') loadPlannerOrders();
+      else if (currentTab === 'station') loadStationView();
+      else if (currentTab === 'warehouse') loadWarehouse();
+      else if (currentTab === 'delivery') loadDelivery();
+      else if (currentTab === 'andon') loadAndon();
     }
     updateReqTargetOptions();
     refreshAll();

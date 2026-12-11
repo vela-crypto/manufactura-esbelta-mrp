@@ -1,8 +1,9 @@
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent / "mrp_cell_v2.db"
+DB_PATH = Path(os.environ.get("MRP_DB_PATH", str(Path(__file__).parent / "mrp_cell_v2.db")))
 EXCEL_CONFIG_PATH = Path(__file__).parent.parent / "BOM_Maquinas_Juguete_MRP_05-12.xlsx"
 EXCEL_CONFIG_SHEET = "Config_App_Inventarios"
 
@@ -79,9 +80,27 @@ BOM_SEED = [
     ("SUB-02", "CHA-03", 1), ("SUB-02", "CHA-04", 1), ("SUB-02", "COM-03", 2),
 ]
 
+def now_iso() -> str:
+    return datetime.now().isoformat(timespec="milliseconds")
+
+
+def calc_elapsed_sec(start_iso: str | None, end_iso: str | None = None) -> float | None:
+    if not start_iso:
+        return None
+    try:
+        start_dt = datetime.fromisoformat(start_iso)
+        end_dt = datetime.fromisoformat(end_iso) if end_iso else datetime.now()
+        return round(max(0.0, (end_dt - start_dt).total_seconds()), 1)
+    except (TypeError, ValueError):
+        return None
+
+
 def get_conn():
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=30000;")
     return conn
 
 def init_db():
@@ -117,8 +136,12 @@ def init_db():
         qty_done INTEGER DEFAULT 0,
         priority INTEGER,
         status TEXT DEFAULT 'PENDIENTE',
+        created_at TEXT,
         started_at TEXT,
-        finished_at TEXT
+        finished_at TEXT,
+        wait_sec REAL,
+        cycle_sec REAL,
+        lead_sec REAL
     );
     CREATE TABLE IF NOT EXISTS inventory (
         sku TEXT PRIMARY KEY,
@@ -135,7 +158,14 @@ def init_db():
         target_station_level INTEGER,
         qty_requested INTEGER DEFAULT 1,
         status TEXT DEFAULT 'PENDIENTE',
-        created_at TEXT
+        created_at TEXT,
+        prepared_at TEXT,
+        picked_up_at TEXT,
+        delivered_at TEXT,
+        warehouse_prep_sec REAL,
+        pickup_wait_sec REAL,
+        transport_sec REAL,
+        total_sec REAL
     );
     CREATE TABLE IF NOT EXISTS station_inventory (
         sku TEXT PRIMARY KEY,
@@ -158,20 +188,45 @@ def init_db():
         state TEXT DEFAULT 'VERDE',
         message TEXT DEFAULT 'Operación normal'
     );
+    CREATE TABLE IF NOT EXISTS andon_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        station_level INTEGER NOT NULL,
+        station_name TEXT,
+        state TEXT NOT NULL,
+        message TEXT,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        duration_sec REAL
+    );
     """)
-    # Migración segura si ya existía work_orders sin ot_code
+    # Migración segura si ya existía work_orders sin columnas nuevas de tiempos
     cols = [r[1] for r in cur.execute("PRAGMA table_info(work_orders)").fetchall()]
-    if "ot_code" not in cols:
-        cur.execute("ALTER TABLE work_orders ADD COLUMN ot_code TEXT")
+    for col_name, col_type in [
+        ("ot_code", "TEXT"),
+        ("created_at", "TEXT"),
+        ("wait_sec", "REAL"),
+        ("cycle_sec", "REAL"),
+        ("lead_sec", "REAL"),
+    ]:
+        if col_name not in cols:
+            cur.execute(f"ALTER TABLE work_orders ADD COLUMN {col_name} {col_type}")
 
-    # Migración segura para material_requests (pedidos inter-estación)
+    # Migración segura para material_requests (pedidos inter-estación y tiempos de despacho/transporte)
     mr_cols = [r[1] for r in cur.execute("PRAGMA table_info(material_requests)").fetchall()]
-    if "target_type" not in mr_cols:
-        cur.execute("ALTER TABLE material_requests ADD COLUMN target_type TEXT DEFAULT 'ALMACEN'")
-    if "target_station_level" not in mr_cols:
-        cur.execute("ALTER TABLE material_requests ADD COLUMN target_station_level INTEGER")
-    if "qty_requested" not in mr_cols:
-        cur.execute("ALTER TABLE material_requests ADD COLUMN qty_requested INTEGER DEFAULT 1")
+    for col_name, col_type in [
+        ("target_type", "TEXT DEFAULT 'ALMACEN'"),
+        ("target_station_level", "INTEGER"),
+        ("qty_requested", "INTEGER DEFAULT 1"),
+        ("prepared_at", "TEXT"),
+        ("picked_up_at", "TEXT"),
+        ("delivered_at", "TEXT"),
+        ("warehouse_prep_sec", "REAL"),
+        ("pickup_wait_sec", "REAL"),
+        ("transport_sec", "REAL"),
+        ("total_sec", "REAL"),
+    ]:
+        if col_name not in mr_cols:
+            cur.execute(f"ALTER TABLE material_requests ADD COLUMN {col_name} {col_type}")
 
     if cur.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0:
         cur.executemany("INSERT INTO items VALUES (?,?,?,?,?,?,?,?,?)", ITEMS_SEED)

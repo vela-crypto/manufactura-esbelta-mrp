@@ -1,7 +1,7 @@
 from collections import defaultdict
-from database import get_conn
+from database import get_conn, now_iso
 
-def explode_mrp(mps_demand: dict[str, int]):
+def explode_mrp(mps_demand: dict[str, int], mode: str = "PUSH_MRP"):
     """
     mps_demand: e.g. {"PT-01": 2, "PT-02": 1, "PT-03": 2, "PT-04": 1}
     Returns gross requirements (GR) for all items and generates prioritized work orders
@@ -29,9 +29,10 @@ def explode_mrp(mps_demand: dict[str, int]):
                 for child_sku, qty_per in children_map[sku]:
                     gr[child_sku] += gr[sku] * qty_per
 
-    # Clear previous PUSH_MRP orders and insert new prioritized ones
-    cur.execute("DELETE FROM work_orders WHERE mode = 'PUSH_MRP'")
+    # Clear previous orders of the same mode and insert new prioritized ones
+    cur.execute("DELETE FROM work_orders WHERE mode = ?", (mode,))
 
+    now = now_iso()
     priority = 1
     # Generate work orders from bottom-up (Level 3 -> 2 -> 1 -> 0)
     for level in [3, 2, 1, 0]:
@@ -39,9 +40,9 @@ def explode_mrp(mps_demand: dict[str, int]):
             if item["nivel"] == level and gr[sku] > 0 and (sku.startswith("SUB-") or sku.startswith("PT-")):
                 ot_code = f"OT-{priority:03d}"
                 cur.execute(
-                    """INSERT INTO work_orders (ot_code, mode, station_level, sku, qty_planned, priority, status)
-                       VALUES (?, 'PUSH_MRP', ?, ?, ?, ?, 'PENDIENTE')""",
-                    (ot_code, level, sku, gr[sku], priority)
+                    """INSERT INTO work_orders (ot_code, mode, station_level, sku, qty_planned, priority, status, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, 'PENDIENTE', ?)""",
+                    (ot_code, mode, level, sku, gr[sku], priority, now)
                 )
                 priority += 1
 
